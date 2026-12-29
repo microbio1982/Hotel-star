@@ -1,3 +1,12 @@
+
+// Evitar menú contextual al dejar presionado en APK (excepto en campos de texto)
+document.addEventListener("contextmenu", (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+  if (tag !== "input" && tag !== "textarea") {
+    e.preventDefault();
+  }
+});
+
 const STORAGE_KEY = "bitacora_hotel_tasks_v1";
 const LOGO_KEY = "bitacora_hotel_logo_v1";
 const BANNER_KEY = "bitacora_hotel_banner_v1";
@@ -217,6 +226,7 @@ function addPendingFromText(text, forcedPlace = null) {
   tasks.unshift(newTask);
   saveTasks();
   render();
+  if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
   speak(`Guardado en ${loc.lugar}`);
 }
 
@@ -348,6 +358,55 @@ function buildOfflineSummary() {
   return msg.trim();
 }
 
+
+// Responder por voz cuando el usuario pregunta por un cuarto o pendientes urgentes
+function handleVoiceQuery(lowerText) {
+  const open = tasks.filter(t => t.estado === "pendiente");
+
+  // Pregunta por urgentes
+  if (lowerText.includes("urgente") || lowerText.includes("urge")) {
+    const urgentes = open.filter(t => t.prioridad === "Urgente");
+    if (urgentes.length === 0) {
+      speak("No hay pendientes urgentes en este momento.");
+      return true;
+    }
+    const lista = urgentes.slice(0, 4).map(t => `${t.lugar}: ${t.texto}`).join(". ");
+    speak(`Tienes ${urgentes.length} pendientes urgentes. ${lista}`);
+    return true;
+  }
+
+  // Pregunta por un número de cuarto (ej. "¿qué hay en el 202?")
+  const roomMatch = lowerText.match(/\b([1-6]\d{2})\b/);
+  if (roomMatch) {
+    const num = roomMatch[1];
+    const encontrados = open.filter(t => t.lugar.includes(`CUARTO ${num}`));
+    if (encontrados.length === 0) {
+      speak(`No hay pendientes en el cuarto ${num}.`);
+    } else {
+      const detalles = encontrados.map(t => `${t.texto}${t.prioridad === "Urgente" ? ", urgente" : ""}`).join(". ");
+      speak(`En el cuarto ${num} hay ${encontrados.length} pendiente${encontrados.length > 1 ? "s" : ""}. ${detalles}`);
+    }
+    return true;
+  }
+
+  // Pregunta por área común
+  for (const area of AREAS_COMUNES) {
+    if (lowerText.includes(area)) {
+      const key = area.toUpperCase();
+      const encontrados = open.filter(t => t.lugar.includes(key) || (area.includes("yacuzzi 1") && t.lugar.includes("YACUZZI 1")) || (area.includes("yacuzzi 2") && t.lugar.includes("YACUZZI 2")));
+      if (encontrados.length === 0) {
+        speak(`No hay pendientes en ${area}.`);
+      } else {
+        const detalles = encontrados.map(t => `${t.texto}${t.prioridad === "Urgente" ? ", urgente" : ""}`).join(". ");
+        speak(`En ${area} hay ${encontrados.length} pendiente${encontrados.length > 1 ? "s" : ""}. ${detalles}`);
+      }
+      return true;
+    }
+  }
+
+  return false;
+}
+
 // Síntesis de voz (TTS)
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
@@ -388,6 +447,21 @@ function initSpeech() {
       if (lower.includes("empezar pendientes")) {
         startRecordingMode();
         return;
+      }
+      if (
+        lower.includes("qué hay") ||
+        lower.includes("que hay") ||
+        lower.includes("pendientes en") ||
+        lower.includes("pendiente en") ||
+        lower.includes("cómo está") ||
+        lower.includes("como esta") ||
+        lower.includes("dime") ||
+        lower.includes("cuántos") ||
+        lower.includes("cuantos")
+      ) {
+        if (handleVoiceQuery(lower)) {
+          return;
+        }
       }
     } else if (voiceState === "recording") {
       liveTranscript.textContent = chunk.trim();

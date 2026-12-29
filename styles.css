@@ -536,3 +536,20 @@ html, body {
 .modal-footer button {
   flex: 1;
 }
+
+
+/* Bloqueo total de selección de texto y menú contextual al dejar presionado (modo APK nativo) */
+html, body, .app-shell, button, div, span, p, h1, h2, h3, article, header, footer, nav, section {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+/* Permitir escribir y seleccionar únicamente dentro de cuadros de texto editables */
+input, textarea {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  -webkit-touch-callout: default !important;
+}

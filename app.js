@@ -109,6 +109,112 @@ const DEFAULT_TASKS = [
 ];
 
 let tasks = loadTasks();
+
+// =========================================================
+// SISTEMA DE RECORDATORIOS Y ALARMA HABLADA (100% OFFLINE)
+// =========================================================
+const REMINDERS_KEY = "bitacora_hotel_reminders_v1";
+let reminders = loadReminders();
+
+function loadReminders() {
+  try {
+    const saved = localStorage.getItem(REMINDERS_KEY);
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveReminders() {
+  localStorage.setItem(REMINDERS_KEY, JSON.stringify(reminders));
+}
+
+// Reproducir tono de alarma sin archivos externos (Web Audio API)
+function playAlarmBeep() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, now + i * 0.35);
+      gain.gain.setValueAtTime(0.25, now + i * 0.35);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.35 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.35);
+      osc.stop(now + i * 0.35 + 0.28);
+    }
+  } catch {}
+}
+
+// Extraer la hora de frases como: "recuérdame a las 3 de la tarde", "recuérdame a las 15:30", "a las 10 de la mañana"
+function parseReminderTime(rawText) {
+  const lower = rawText.toLowerCase();
+  const match = lower.match(/recu[eé]rdame\s+(?:a\s+las?|al)?\s*(\d{1,2})(?::(\d{2}))?\s*(de la tarde|de la noche|de la mañana|de la manana|am|pm)?/i);
+  if (!match) return null;
+
+  let hour = parseInt(match[1], 10);
+  const minute = match[2] ? parseInt(match[2], 10) : 0;
+  const period = (match[3] || "").toLowerCase();
+
+  if (period.includes("tarde") || period.includes("noche") || period === "pm") {
+    if (hour < 12) hour += 12;
+  } else if (period.includes("mañana") || period.includes("manana") || period === "am") {
+    if (hour === 12) hour = 0;
+  }
+
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+
+  const target = new Date();
+  target.setHours(hour, minute, 0, 0);
+  // Si la hora ya pasó hoy, lo programa para mañana
+  if (target.getTime() <= Date.now()) {
+    target.setDate(target.getDate() + 1);
+  }
+
+  const labelHora = target.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+  return { timestamp: target.getTime(), labelHora };
+}
+
+function scheduleReminder(text, timeInfo, lugar) {
+  const r = {
+    id: String(Date.now()) + Math.floor(Math.random() * 1000),
+    texto: text,
+    lugar: lugar || "ÁREA GENERAL",
+    timestamp: timeInfo.timestamp,
+    labelHora: timeInfo.labelHora,
+    notificado: false
+  };
+  reminders.push(r);
+  saveReminders();
+  return r;
+}
+
+// Revisar cada 5 segundos si hay algún recordatorio vencido
+setInterval(() => {
+  const now = Date.now();
+  let changed = false;
+  reminders.forEach(r => {
+    if (!r.notificado && now >= r.timestamp) {
+      r.notificado = true;
+      changed = true;
+      playAlarmBeep();
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 300]);
+      speak(`Recordatorio de las ${r.labelHora}: ${r.texto}`);
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("⏰ Recordatorio - Bitácora Hotel", {
+          body: `${r.lugar}: ${r.texto}`
+        });
+      }
+    }
+  });
+  if (changed) saveReminders();
+}, 5000);
+
 let currentFilter = "mar";
 let recognition = null;
 let voiceState = "standby"; // "standby" | "recording" | "off"
@@ -223,11 +329,22 @@ function addPendingFromText(text, forcedPlace = null) {
     ts: Date.now()
   };
 
+  const timeInfo = parseReminderTime(clean);
+  if (timeInfo) {
+    newTask.texto = clean.replace(/recu[eé]rdame\s+(?:a\s+las?|al)?\s*\d{1,2}(?::\d{2})?\s*(?:de la tarde|de la noche|de la mañana|de la manana|am|pm)?/gi, "").trim() || clean;
+    newTask.texto = newTask.texto.charAt(0).toUpperCase() + newTask.texto.slice(1);
+    scheduleReminder(newTask.texto, timeInfo, loc.lugar);
+  }
+
   tasks.unshift(newTask);
   saveTasks();
   render();
   if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
-  speak(`Guardado en ${loc.lugar}`);
+  if (timeInfo) {
+    speak(`Guardado en ${loc.lugar}. Te recordaré a las ${timeInfo.labelHora}.`);
+  } else {
+    speak(`Guardado en ${loc.lugar}`);
+  }
 }
 
 function updateCounts() {
